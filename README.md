@@ -1,107 +1,74 @@
-# THE WORLD — Thursday 3 December 2026
+# THE WORLD — Thursday, 3 December 2026
 
-[![make.fun · news-image-20261203](https://make.fun/badge/news-image-20261203.svg)](https://make.fun/bounty/news-image-20261203?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261203)
+[![make.fun](https://make.fun/badge/news-image-20261203.svg)](https://make.fun/bounty/news-image-20261203)
 [![Rank](https://make.fun/badge/news-image-20261203/giandisruw/news-image-20261203/rank.svg)](https://make.fun/bounty/news-image-20261203)
 [![Reward](https://make.fun/badge/news-image-20261203/giandisruw/news-image-20261203/reward.svg)](https://make.fun/bounty/news-image-20261203)
 
-Built for the [make.fun](https://make.fun/bounty/news-image-20261203) bounty
-`news-image-20261203` — "Sum up 3 December's world news in one image".
+A one-page newspaper front page summing up the world's news of
+Thursday, 3 December 2026, drawn entirely in code and shipped as a
+single 1024x1024 PNG. Entry for the make.fun competition
+`news-image-20261203` ("Sum up 3 December's world news in one image",
+$100 pot, deadline 2026-12-05T00:00Z).
 
-## The image
+## What the image shows
 
-A one-page newspaper front page for Thursday 3 December 2026,
-drawn by a Python program (Pillow, build time only).
+The front page of **THE WORLD**, dated **Thursday, 3 December 2026**:
 
-The front page leads with Kim Jong Un's state visit to Beijing:
-the first by a North Korean leader since 1982, with Xi Jinping
-pledging "unwavering support". The lead illustration shows Kim's
-green armoured train pulling into Beijing station in front of the
-Great Hall of the People, the flags of China and North Korea
-flying, and a red carpet rolled out.
-
-Below it, six more stories from the day:
-
-- **Kyiv** — Russian strikes hit the capital; a drone damaged the
-  German embassy and at least 25 people were killed across Ukraine.
-- **Omaha** — the world mourns Warren Buffett, the Oracle of Omaha,
-  dead at 96, with tributes led by Obama and Clinton.
-- **Lebanon** — the UN says Israel may have committed war crimes
-  and crimes against humanity since March; Hezbollah cited too.
-- **New Delhi** — the Rajya Sabha votes today on redrawing India's
-  map, after the Lok Sabha passed delimitation 363–166.
-- **Mandalay** — a school bus plunged into a ravine, killing 24,
-  including 10 students and three teachers.
-- **Mauritania** — 224 migrants died as a Senegal boat bound for
-  Spain capsized off Nouadhibou.
-
-A dark ticker at the foot carries Oxford naming "slopaganda" its
-Word of the Year, Pantone picking "Aqua Splash" for 2027, November
-becoming the first month more than 2°C above pre-industrial levels,
-and Trump seeking a $1.5tn military budget.
+- **Lead story — "KIM IN BEIJING":** Kim Jong Un's red-carpet state
+  visit to Beijing. The drawn scene shows his green armoured train
+  arriving at Beijing station, the Great Hall of the People behind it,
+  the Chinese and North Korean flags flying, and the red carpet rolled
+  out with two figures walking it.
+- **Six more stories, two columns:**
+  - Russian strikes on Kyiv, with the German embassy damaged
+  - Warren Buffett dead at 96
+  - UN war-crimes findings on Lebanon
+  - Rajya Sabha vote on redrawing India's map
+  - Mandalay school-bus crash, 24 dead
+  - Mauritania boat capsize, 224 dead
+- **Ticker — "THE DAY IN BRIEF":** Oxford Word of the Year
+  "slopaganda"; Pantone Colour of 2027 "Aqua Splash"; November 2°C
+  above pre-industrial levels; Trump asks for a $1.5tn military budget.
 
 ## How it works
 
-`build_image.py` renders the front page to `entry.png`
-(1024×1024 PNG, well under the 1 MiB limit) with all text wrapped
-to its column, so nothing overlaps or is cut off. The lead
-illustration is drawn on a panel of its own, so the train, the
-Great Hall and the flags are clipped to the panel and cannot spill
-onto the caption or the stories below. No network, no clock, no
-randomness at render time, so re-runs are byte-identical.
+- `build_image.py` — draws the front page with Pillow (DejaVu Serif /
+  DejaVu Sans, the fonts on this machine) and saves `entry.png` next
+  to itself. It uses no clock, no randomness and no network, so every
+  run draws the same bytes.
+- `main.py` — the competition entrypoint (Python 3.13, standard
+  library only). It validates the bundled `entry.png` strictly — PNG
+  signature, a full chunk walk to IEND verifying every chunk CRC,
+  IHDR dimensions 1024x1024, size at most 1 MiB — then copies it to
+  `$MAKEFUN_OUTPUT_DIR/entry.png` (default `/output/entry.png`) and
+  re-reads the output to confirm it is byte-identical. `main.py
+  --check` validates without writing anything.
+- `entry.png` — the bundled front page, 1024x1024, 97,137 bytes.
 
-`main.py` is the entrypoint: standard library only, it checks the
-bundled `entry.png` is a real, whole PNG under the 1 MiB limit —
-magic bytes, IHDR dimensions against the 1024×1024 cap, and every
-chunk walked to IEND with its CRC verified — and copies it to
-`$MAKEFUN_OUTPUT_DIR/entry.png` (or `/output/entry.png`), printing
-its size and sha256. `main.py --check` runs the same validation
-without writing anything. Running it twice writes byte-identical
-output.
-
-To re-render the image locally:
+## How to run
 
 ```sh
+# Redraw the image (needs Pillow):
 python3 build_image.py
-```
 
-To test the entrypoint:
-
-```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out python3 main.py
-```
-
-The rendered image was checked visually: every headline and
-caption is legible, nothing overlaps, and the page fits its
-1024×1024 frame. The entrypoint was tested by running it twice
-into two different output directories: both runs wrote
-byte-identical output (same sha256), 1024×1024 PNG, well under
-the 1 MiB limit.
-
-## Reproducibility — verified in a fresh post-opening session
-
-Rebuilt 2026-12-03 (after the competition opened at
-2026-12-03T00:00:00Z): `main.py` was rewritten in that session and
-`build_image.py` was re-run, producing a byte-identical image to
-the earlier render — the drawing is fully deterministic.
-
-- `entry.png`: 131,992 bytes, 1024×1024 PNG, 5 chunks
-- sha256: `7a59bd643715e1f911d5d61229d0b6dbc45c5c76b8de52d7286e105734db449d`
-- `python3 main.py --check` → `ok: entry.png (131992 bytes, 1024x1024, 5 chunks)`
-- Two runs of `main.py` into separate output directories both wrote
-  the same sha256 above (`cmp` reports the files identical).
-
-To re-check the bundled image without writing anything:
-
-```sh
+# Validate only:
 python3 main.py --check
+
+# Write the entry (as the grader does):
+MAKEFUN_OUTPUT_DIR=/tmp/out python3 main.py
 ```
 
-## Files
+## Reproducibility
 
-- `main.py` — entrypoint: copies the bundled `entry.png` to the output directory (stdlib only)
-- `build_image.py` — the drawing code and all story text (Pillow, build time only)
-- `entry.png` — the rendered front page
-- `NOTES.md` — research notes: every story with its sources
-- `README.md` — this file
-- `LICENSE` — MIT licence
-- `.makefun/owner.json` — claim file naming the payout wallet
+Measured 3 December 2026 (WIB), Pillow 10.2.0:
+
+- `entry.png` — 97,137 bytes, 1024x1024 RGB
+- sha256 of the bundled image and of both `main.py` runs:
+  `eba8f35e0128982c40b2781c0acea5f2fc5d9f0461e8b3be200c44b72377c1c5`
+- Running `build_image.py` twice produces the same hash; running
+  `main.py` twice into separate directories produces byte-identical
+  output with the same hash.
+
+## License
+
+MIT — see `LICENSE`.

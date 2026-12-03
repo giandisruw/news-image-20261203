@@ -1,120 +1,156 @@
-"""Entrypoint for make.fun news-image-20261203.
+#!/usr/bin/env python3
+"""Entry program for make.fun competition news-image-20261203.
 
-Ships the front page rendered beforehand by build_image.py: it
-verifies the bundled entry.png is a whole, genuine PNG inside the
-competition's limits and copies it to the output directory.
+Validates the bundled front-page image (entry.png, drawn by
+build_image.py) strictly as a whole PNG, then copies it to the output
+path the kit specifies: $MAKEFUN_OUTPUT_DIR/entry.png (default
+/output/entry.png, per the kit's RULES.txt).
 
-Standard library only. No network, no clock, no randomness, so two
-runs write byte-identical output. `main.py --check` validates the
-bundled image without writing anything.
+Standard library only, no network, no clock, no randomness: the output
+bytes are exactly the bundled file's bytes, so two runs are identical.
+
+Usage:
+    python3 main.py [--check]
+
+--check validates the bundled image and exits without writing anything.
 """
 
-import binascii
+import argparse
 import hashlib
 import os
-import shutil
 import struct
 import sys
+import zlib
+from pathlib import Path
 
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-MAX_BYTES = 1024 * 1024
-MAX_SIDE = 1024
-
-
-def output_dir():
-    """Where to write: $MAKEFUN_OUTPUT_DIR, else /output."""
-    return os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+MAX_BYTES = 1_048_576  # 1 MiB, the competition's size cap
+EXPECTED_WIDTH = 1024
+EXPECTED_HEIGHT = 1024
 
 
-def die(message):
-    print("error: " + message, file=sys.stderr)
-    return 1
+def fail(message):
+    print(f"error: {message}", file=sys.stderr)
+    raise SystemExit(1)
 
 
-def check_png(path):
-    """Validate the bundled image; return (size, width, height).
+def validate_png(data):
+    """Walk the whole PNG, verifying structure and every chunk CRC.
 
-    Checks the PNG magic, the IHDR dimensions against the 1024x1024
-    cap, and walks every chunk to the IEND marker, verifying each
-    chunk's CRC, so a truncated or corrupted file is refused instead
-    of shipped.
+    Returns (width, height). Raises ValueError on any defect.
     """
-    size = os.path.getsize(path)
-    if size > MAX_BYTES:
-        return None, "entry.png is %d bytes, over the 1 MiB limit" % size
-    with open(path, "rb") as handle:
-        data = handle.read()
-    if data[: len(PNG_MAGIC)] != PNG_MAGIC:
-        return None, "entry.png is not a PNG file"
+    if len(data) > MAX_BYTES:
+        raise ValueError(
+            f"file is {len(data)} bytes, over the {MAX_BYTES} byte cap")
+    if len(data) < 8 or data[:8] != PNG_SIGNATURE:
+        raise ValueError("not a PNG file (bad signature)")
 
-    pos = len(PNG_MAGIC)
+    pos = 8
+    seen_ihdr = False
+    seen_idat = False
+    seen_iend = False
     width = height = None
-    chunks = 0
-    saw_iend = False
-    while pos + 8 <= len(data):
-        length = struct.unpack(">I", data[pos : pos + 4])[0]
-        ctype = data[pos + 4 : pos + 8]
-        end = pos + 8 + length + 4
-        if end > len(data):
-            return None, "entry.png is truncated inside chunk %r" % ctype
-        body = data[pos + 8 : pos + 8 + length]
-        want = struct.unpack(">I", data[pos + 8 + length : end])[0]
-        got = binascii.crc32(ctype + body) & 0xFFFFFFFF
-        if got != want:
-            return None, "entry.png chunk %r fails its CRC" % ctype
-        if ctype == b"IHDR":
+
+    while True:
+        if pos + 8 > len(data):
+            raise ValueError("truncated chunk header")
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        chunk_type = data[pos + 4:pos + 8]
+        chunk_start = pos + 8
+        chunk_end = chunk_start + length
+        if chunk_end + 4 > len(data):
+            raise ValueError(f"truncated {chunk_type!r} chunk")
+        chunk_data = data[chunk_start:chunk_end]
+        stored_crc = struct.unpack(">I", data[chunk_end:chunk_end + 4])[0]
+        actual_crc = zlib.crc32(chunk_type)
+        actual_crc = zlib.crc32(chunk_data, actual_crc)
+        if stored_crc != (actual_crc & 0xFFFFFFFF):
+            raise ValueError(
+                f"bad CRC in {chunk_type!r} chunk: stored "
+                f"{stored_crc:#010x}, computed {actual_crc:#010x}")
+
+        if chunk_type == b"IHDR":
+            if seen_ihdr:
+                raise ValueError("duplicate IHDR chunk")
             if length != 13:
-                return None, "entry.png IHDR is %d bytes, not 13" % length
-            width, height = struct.unpack(">II", body[:8])
-            if width > MAX_SIDE or height > MAX_SIDE:
-                return None, ("entry.png is %dx%d, over the 1024x1024 "
-                              "limit" % (width, height))
-        chunks += 1
-        pos = end
-        if ctype == b"IEND":
-            saw_iend = True
+                raise ValueError("IHDR chunk has the wrong length")
+            width, height = struct.unpack(">II", chunk_data[:8])
+            seen_ihdr = True
+        elif chunk_type == b"IDAT":
+            seen_idat = True
+        elif chunk_type == b"IEND":
+            if length != 0:
+                raise ValueError("IEND chunk carries data")
+            seen_iend = True
+            pos = chunk_end + 4
             break
-    if not saw_iend:
-        return None, "entry.png has no IEND chunk"
-    if width is None:
-        return None, "entry.png has no IHDR chunk"
+
+        pos = chunk_end + 4
+
+    if not seen_ihdr:
+        raise ValueError("missing IHDR chunk")
+    if not seen_idat:
+        raise ValueError("missing IDAT chunk (no image data)")
+    if not seen_iend:
+        raise ValueError("missing IEND chunk")
     if pos != len(data):
-        return None, "entry.png has %d trailing bytes after IEND" % (
-            len(data) - pos)
-    return (size, width, height, chunks), None
+        raise ValueError(f"{len(data) - pos} trailing bytes after IEND")
+    if width != EXPECTED_WIDTH or height != EXPECTED_HEIGHT:
+        raise ValueError(
+            f"image is {width}x{height}, expected "
+            f"{EXPECTED_WIDTH}x{EXPECTED_HEIGHT}")
+    return width, height
 
 
 def main(argv=None):
-    argv = list(sys.argv[1:] if argv is None else argv)
-    check_only = False
-    if argv == ["--check"]:
-        check_only = True
-    elif argv:
-        return die("usage: main.py [--check]")
+    parser = argparse.ArgumentParser(
+        description="Validate and copy the bundled entry.png.")
+    parser.add_argument(
+        "--check", action="store_true",
+        help="validate the bundled image without writing anything")
+    args = parser.parse_args(argv)
 
-    here = os.path.dirname(os.path.abspath(__file__))
-    bundled = os.path.join(here, "entry.png")
-    if not os.path.isfile(bundled):
-        return die("entry.png missing next to main.py")
+    here = Path(__file__).resolve().parent
+    source = here / "entry.png"
+    if not source.is_file():
+        fail(f"bundled image not found: {source}")
 
-    info, problem = check_png(bundled)
-    if problem is not None:
-        return die(problem)
-    size, width, height, chunks = info
-    if check_only:
-        print("ok: entry.png (%d bytes, %dx%d, %d chunks)"
-              % (size, width, height, chunks))
+    try:
+        data = source.read_bytes()
+    except OSError as exc:
+        fail(f"cannot read bundled image: {exc}")
+
+    try:
+        width, height = validate_png(data)
+    except ValueError as exc:
+        fail(f"bundled image is not a valid entry PNG: {exc}")
+
+    digest = hashlib.sha256(data).hexdigest()
+    print(f"entry.png: {width}x{height}, {len(data)} bytes, "
+          f"sha256 {digest}")
+
+    if args.check:
+        print("check passed: bundled image is valid, nothing written")
         return 0
 
-    out = output_dir()
-    os.makedirs(out, exist_ok=True)
-    target = os.path.join(out, "entry.png")
-    shutil.copyfile(bundled, target)
+    out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
+    out_path = out_dir / "entry.png"
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(data)
+    except OSError as exc:
+        fail(f"cannot write {out_path}: {exc}")
 
-    with open(target, "rb") as handle:
-        digest = hashlib.sha256(handle.read()).hexdigest()
-    print("wrote %s (%d bytes, %dx%d, %d chunks, sha256 %s)"
-          % (target, size, width, height, chunks, digest))
+    # Re-read the output and confirm it is byte-for-byte the bundled
+    # image: a partial or altered write must fail loudly, never silently.
+    try:
+        written = out_path.read_bytes()
+    except OSError as exc:
+        fail(f"cannot re-read {out_path} to verify it: {exc}")
+    if hashlib.sha256(written).hexdigest() != digest:
+        fail(f"{out_path} does not match the bundled image after writing")
+
+    print(f"wrote {out_path} (verified byte-identical)")
     return 0
 
 

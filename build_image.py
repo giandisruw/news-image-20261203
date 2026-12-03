@@ -1,342 +1,296 @@
-"""Render the news-image-20261203 front page (1024x1024 PNG).
+#!/usr/bin/env python3
+"""Draw the front page of THE WORLD for Thursday, 3 December 2026.
 
-Run locally with:  python3 build_image.py
-Writes entry.png next to this file. Pillow is used at build time only;
-the shipped entrypoint (main.py) is stdlib-only and just copies the
-rendered file. No network, no clock, no randomness at render time, so
-re-runs are byte-identical.
+A self-contained newspaper front page drawn with Pillow. Every shape and
+every word is fixed in this file: no clock, no randomness, no network, so
+two runs produce byte-identical PNG files.
+
+Layout (1024 x 1024, paper background):
+  masthead with the paper name and the date
+  lead story: Kim Jong Un's state visit to Beijing, with a drawn scene
+  six more stories in two columns
+  a ticker band along the bottom with the day's lighter news
+
+Run:  python3 build_image.py
+Out:  entry.png next to this file.
 """
-
-import math
 
 from PIL import Image, ImageDraw, ImageFont
 
-PAGE_W, PAGE_H = 1024, 1024
-EDGE = 34          # page margin
-FRAME = 12         # outer frame inset
+WIDTH, HEIGHT = 1024, 1024
+MARGIN = 30
+CONTENT = WIDTH - 2 * MARGIN  # 964
 
-PAPER = (250, 246, 238)
-INK = (22, 25, 32)
-NAVY = (16, 32, 58)
-NAVY_SOFT = (30, 60, 98)
-RED = (178, 30, 42)
-GOLD = (198, 152, 58)
-GREY = (92, 94, 98)
-FAINT = (188, 182, 168)
-WHITE = (255, 255, 255)
-SKY = (196, 212, 226)
-SKY_LOW = (228, 232, 236)
-HALL = (232, 222, 200)
-COLUMN = (118, 100, 78)
-TRAIN = (28, 84, 52)
-TRAIN_DARK = (18, 58, 36)
-PLATFORM = (148, 148, 150)
-STEEL = (70, 72, 78)
+PAPER = (247, 243, 232)
+INK = (18, 18, 18)
+RULE = (18, 18, 18)
+GREY = (96, 96, 92)
+RED = (178, 34, 34)
+DARK_RED = (139, 0, 0)
+NAVY = (16, 32, 64)
+SKY = (186, 205, 222)
+BUILDING = (214, 203, 178)
+BUILDING_DARK = (178, 164, 132)
+TRAIN_GREEN = (26, 94, 58)
+TRAIN_LIGHT = (52, 128, 84)
+CARPET = (178, 20, 20)
+GOLD = (201, 162, 39)
+PLATFORM = (150, 150, 146)
 
-SERIF_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
 SERIF = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"
+SERIF_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
 SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 SANS_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 
-def load(path, size):
-    try:
-        return ImageFont.truetype(path, size)
-    except OSError:
-        return ImageFont.load_default()
+def font(path, size):
+    return ImageFont.truetype(path, size)
 
 
-def wrap_text(draw, text, fnt, width):
-    """Greedy word wrap; every returned line fits inside `width`."""
-    out, current = [], ""
-    for word in text.split():
-        trial = (current + " " + word).strip()
-        if draw.textlength(trial, font=fnt) <= width:
-            current = trial
-        elif current:
-            out.append(current)
-            current = word
-        else:
-            out.append(word)
-            current = ""
-    if current:
-        out.append(current)
-    return out
+def wrap(draw, text, fnt, max_width):
+    """Greedy word wrap; returns a list of lines that fit max_width."""
+    lines = []
+    for paragraph in text.split("\n"):
+        words = paragraph.split()
+        if not words:
+            lines.append("")
+            continue
+        line = words[0]
+        for word in words[1:]:
+            trial = line + " " + word
+            if draw.textlength(trial, font=fnt) <= max_width:
+                line = trial
+            else:
+                lines.append(line)
+                line = word
+        lines.append(line)
+    return lines
 
 
-def block(draw, x, y, text, fnt, width, fill=INK, gap=None):
-    """Draw wrapped text; return the y just below the last line."""
-    gap = gap if gap is not None else int(fnt.size * 1.3)
-    for line in wrap_text(draw, text, fnt, width):
+def text_block(draw, x, y, text, fnt, fill, max_width, leading):
+    """Draw wrapped text; returns the y just below the last line."""
+    for line in wrap(draw, text, fnt, max_width):
         draw.text((x, y), line, font=fnt, fill=fill)
-        y += gap
+        y += leading
     return y
 
 
-def centred(draw, y, text, fnt, fill=INK):
+def centred(draw, cx, y, text, fnt, fill):
     w = draw.textlength(text, font=fnt)
-    draw.text(((PAGE_W - w) / 2, y), text, font=fnt, fill=fill)
+    draw.text((cx - w / 2, y), text, font=fnt, fill=fill)
     return y + fnt.size
 
 
-def star(d, cx, cy, r, fill):
-    """Five-pointed star centred on (cx, cy)."""
-    pts = []
-    for i in range(10):
-        ang = -math.pi / 2 + i * math.pi / 5
-        rr = r if i % 2 == 0 else r * 0.42
-        pts.append((cx + rr * math.cos(ang), cy + rr * math.sin(ang)))
-    d.polygon(pts, fill=fill)
+def rule(draw, x0, y, x1, width=2):
+    draw.line([(x0, y), (x1, y)], fill=RULE, width=width)
 
 
-def china_flag(d, x, y, w, h):
-    d.rectangle([x, y, x + w, y + h], fill=(222, 41, 16))
-    star(d, x + w * 0.22, y + h * 0.28, h * 0.22, (255, 222, 0))
-    for sx, sy in [(0.55, 0.15), (0.72, 0.28), (0.72, 0.52), (0.55, 0.62)]:
-        star(d, x + w * sx, y + h * sy, h * 0.10, (255, 222, 0))
+def draw_china_flag(draw, x, y, w, h):
+    """Small red flag with five yellow stars (one big, four small)."""
+    draw.rectangle([x, y, x + w, y + h], fill=(222, 41, 16))
+    cx, cy = x + w * 0.28, y + h * 0.30
+    r = h * 0.16
+    draw.regular_polygon((cx, cy, r), 5, fill=(255, 222, 0))
+    for sx, sy in ((0.62, 0.18), (0.78, 0.32), (0.78, 0.55), (0.62, 0.68)):
+        px, py = x + w * sx, y + h * sy
+        draw.regular_polygon((px, py, r * 0.45), 5, fill=(255, 222, 0))
 
 
-def nk_flag(d, x, y, w, h):
-    # Blue - white - red - white - blue bands, white disc, red star.
-    d.rectangle([x, y, x + w, y + h * 0.16], fill=(24, 68, 160))
-    d.rectangle([x, y + h * 0.16, x + w, y + h * 0.24], fill=WHITE)
-    d.rectangle([x, y + h * 0.24, x + w, y + h * 0.76], fill=(226, 34, 44))
-    d.rectangle([x, y + h * 0.76, x + w, y + h * 0.84], fill=WHITE)
-    d.rectangle([x, y + h * 0.84, x + w, y + h], fill=(24, 68, 160))
-    d.ellipse([x + w * 0.18, y + h * 0.26, x + w * 0.42, y + h * 0.74],
-              fill=WHITE)
-    star(d, x + w * 0.30, y + h * 0.50, h * 0.20, (226, 34, 44))
+def draw_nk_flag(draw, x, y, w, h):
+    """North Korean flag: blue-white-red-white-blue bands, white disc, star."""
+    band = h / 6
+    draw.rectangle([x, y, x + w, y + band], fill=(0, 44, 122))
+    draw.rectangle([x, y + band, x + w, y + 2 * band], fill=(255, 255, 255))
+    draw.rectangle([x, y + 2 * band, x + w, y + 4 * band], fill=(237, 28, 36))
+    draw.rectangle([x, y + 4 * band, x + w, y + 5 * band], fill=(255, 255, 255))
+    draw.rectangle([x, y + 5 * band, x + w, y + 6 * band], fill=(0, 44, 122))
+    cx, cy = x + w * 0.30, y + h / 2
+    r = h * 0.30
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255))
+    draw.regular_polygon((cx, cy, r * 0.72), 5, fill=(237, 28, 36))
 
 
-def lead_art():
-    """Lead illustration, drawn on its own panel.
+def draw_lead_scene(draw, x, y, w, h):
+    """The lead picture: the Great Hall in Beijing, the green armoured
+    train in front of it, two flags, and the red carpet.
 
-    Kim Jong Un's green armoured train pulls into Beijing station,
-    in front of the Great Hall of the People, with the flags of
-    China and North Korea flying and a red carpet rolled out.
-    Everything is clipped to the panel, so nothing spills out.
+    Vertical plan inside the scene (h = 280):
+      flags y+10..y+36, hall y+44..y+100, train y+80..y+150,
+      rails y+166..y+178, platform y+150..bottom, carpet to the bottom.
     """
-    pw, ph = 500, 352
-    panel = Image.new("RGB", (pw, ph), SKY)
-    d = ImageDraw.Draw(panel)
-
-    # Morning sky, pale toward the horizon.
-    d.rectangle([0, 0, pw, 70], fill=(186, 206, 224))
-    d.rectangle([0, 70, pw, 140], fill=SKY)
-    d.rectangle([0, 140, pw, 200], fill=SKY_LOW)
-    # Pale sun, high right.
-    d.ellipse([420, 18, 462, 60], fill=(255, 240, 190))
-    d.ellipse([430, 28, 452, 50], fill=(255, 248, 214))
-
-    # Great Hall of the People: cream facade, red roof band,
-    # central pediment, a row of columns.
-    d.rectangle([20, 96, 480, 204], fill=HALL)
-    d.rectangle([20, 96, 480, 106], fill=RED)
-    d.polygon([(205, 96), (250, 66), (295, 96)], fill=(196, 150, 60))
-    d.ellipse([240, 76, 260, 96], fill=RED)
-    for cx in range(48, 462, 42):
-        d.rectangle([cx, 112, cx + 14, 200], fill=COLUMN)
-        d.rectangle([cx - 2, 108, cx + 16, 114], fill=(96, 80, 60))
-        d.rectangle([cx - 2, 196, cx + 16, 202], fill=(96, 80, 60))
-    d.rectangle([20, 200, 480, 206], fill=(150, 136, 112))
-
-    # Flags of China (left) and North Korea (right) on tall poles.
-    d.line([52, 44, 52, 96], fill=INK, width=3)
-    china_flag(d, 54, 48, 44, 30)
-    d.line([448, 44, 448, 96], fill=INK, width=3)
-    nk_flag(d, 402, 48, 44, 30)
-
-    # Station platform.
-    d.rectangle([0, 206, pw, 252], fill=PLATFORM)
-    d.rectangle([0, 206, pw, 210], fill=(120, 120, 122))
-    d.rectangle([0, 248, pw, 252], fill=(110, 110, 112))
-
-    # Small red pennants along the platform edge.
-    for px in (70, 150, 350, 430):
-        d.line([px, 206, px, 228], fill=INK, width=2)
-        d.polygon([(px, 206), (px + 18, 212), (px, 218)], fill=RED)
-
-    # The armoured train: two green carriages and the locomotive
-    # with its sloped nose, gold stripe, lit windows, wheels.
-    # Carriages.
-    for x0 in (36, 178):
-        d.rectangle([x0, 158, x0 + 138, 246], fill=TRAIN)
-        d.rectangle([x0, 158, x0 + 138, 166], fill=TRAIN_DARK)
-        d.rectangle([x0, 200, x0 + 138, 208], fill=GOLD)
-        for wx in range(x0 + 12, x0 + 128, 30):
-            d.rectangle([wx, 172, wx + 20, 194], fill=(176, 208, 224))
-            d.rectangle([wx, 172, wx + 20, 194], outline=(20, 40, 60),
-                        width=1)
-        d.rectangle([x0, 214, x0 + 138, 240], fill=(24, 72, 46))
-    # Locomotive nose, sloping down to the right.
-    d.polygon([(316, 158), (440, 158), (468, 196), (468, 246),
-               (316, 246)], fill=TRAIN)
-    d.polygon([(316, 158), (440, 158), (452, 176), (316, 176)],
-              fill=TRAIN_DARK)
-    d.rectangle([316, 200, 468, 208], fill=GOLD)
-    d.rectangle([330, 172, 356, 194], fill=(176, 208, 224))
-    d.rectangle([330, 172, 356, 194], outline=(20, 40, 60), width=1)
-    d.rectangle([368, 172, 394, 194], fill=(176, 208, 224))
-    d.rectangle([368, 172, 394, 194], outline=(20, 40, 60), width=1)
-    d.rectangle([410, 176, 452, 196], fill=(120, 150, 170))
-    d.ellipse([448, 214, 466, 232], fill=(255, 240, 160))
-    d.ellipse([452, 218, 462, 228], fill=(255, 250, 210))
-    # Wheels and rails.
-    for wx in (70, 130, 210, 270, 350, 420):
-        d.ellipse([wx - 12, 244, wx + 12, 268], fill=(30, 30, 34))
-        d.ellipse([wx - 5, 251, wx + 5, 261], fill=(90, 92, 96))
-    d.rectangle([0, 268, pw, 272], fill=STEEL)
-    d.rectangle([0, 282, pw, 286], fill=STEEL)
-    for sx in range(10, pw, 34):
-        d.rectangle([sx, 268, sx + 16, 286], fill=(96, 88, 80))
-
-    # Steam puffing from the locomotive.
-    for cx, cy, cr in [(452, 148, 12), (436, 132, 16), (456, 116, 14)]:
-        d.ellipse([cx - cr, cy - cr, cx + cr, cy + cr],
-                  fill=(240, 240, 238))
-
-    # Red carpet rolled out at the foot of the panel.
-    d.rectangle([150, 296, 350, 352], fill=(150, 22, 34))
-    d.rectangle([150, 296, 350, 302], fill=GOLD)
-    d.rectangle([150, 296, 156, 352], fill=GOLD)
-    d.rectangle([344, 296, 350, 352], fill=GOLD)
-    d.rectangle([0, 296, pw, 300], fill=(120, 120, 122))
-
-    d.rectangle([0, 0, pw - 1, ph - 1], outline=INK, width=3)
-    return panel
+    draw.rectangle([x, y, x + w, y + h], outline=INK, width=2)
+    draw.rectangle([x + 2, y + 2, x + w - 2, y + h - 2], fill=SKY)
+    # Great Hall: roof slab, pediment, columns.
+    hall_y = y + 44
+    hall_h = 56
+    draw.rectangle([x + 2, hall_y, x + w - 2, hall_y + hall_h],
+                   fill=BUILDING)
+    draw.polygon([(x + w * 0.36, hall_y),
+                  (x + w * 0.64, hall_y),
+                  (x + w * 0.50, hall_y - 12)],
+                 fill=BUILDING_DARK)
+    draw.rectangle([x + 2, hall_y - 4, x + w - 2, hall_y], fill=BUILDING_DARK)
+    for i in range(9):
+        cx = x + w * (0.08 + i * 0.105)
+        draw.rectangle([cx, hall_y + 6, cx + 14, hall_y + hall_h - 4],
+                       fill=(245, 238, 220))
+    # Flag poles rising from the hall roof, flags above it.
+    pole_l = x + w * 0.30
+    pole_r = x + w * 0.68
+    draw.line([(pole_l, y + 10), (pole_l, hall_y)], fill=INK, width=3)
+    draw.line([(pole_r, y + 10), (pole_r, hall_y)], fill=INK, width=3)
+    draw_china_flag(draw, pole_l + 2, y + 10, 40, 26)
+    draw_nk_flag(draw, pole_r + 2, y + 10, 40, 26)
+    # Platform.
+    plat_y = y + 150
+    draw.rectangle([x + 2, plat_y, x + w - 2, y + h - 2], fill=PLATFORM)
+    draw.rectangle([x + 2, plat_y, x + w - 2, plat_y + 5], fill=(120, 120, 116))
+    # The green armoured train, shorter than the hall is tall, so the
+    # hall stays visible above the train roof.
+    train_y = y + 80
+    train_h = 70
+    draw.rectangle([x + 40, train_y, x + w - 40, train_y + train_h],
+                   fill=TRAIN_GREEN)
+    draw.rectangle([x + 40, train_y, x + w - 40, train_y + 12],
+                   fill=TRAIN_LIGHT)
+    draw.rectangle([x + 40, train_y + 12, x + 130, train_y + train_h],
+                   fill=(20, 74, 46))
+    for i in range(7):
+        wx = x + 150 + i * 108
+        draw.rectangle([wx, train_y + 22, wx + 72, train_y + 52],
+                       fill=(255, 232, 160))
+        draw.line([(wx + 36, train_y + 22), (wx + 36, train_y + 52)],
+                  fill=TRAIN_GREEN, width=3)
+    for wx in (x + 90, x + 260, x + 560, x + 760, x + w - 90):
+        draw.ellipse([wx - 12, train_y + train_h - 2, wx + 12,
+                      train_y + train_h + 22], fill=(30, 30, 30))
+    rail_y = train_y + train_h + 16
+    draw.line([(x + 2, rail_y), (x + w - 2, rail_y)], fill=(60, 60, 60),
+              width=4)
+    draw.line([(x + 2, rail_y + 12), (x + w - 2, rail_y + 12)],
+              fill=(60, 60, 60), width=4)
+    for tx in range(x + 20, x + w - 20, 46):
+        draw.line([(tx, rail_y), (tx, rail_y + 12)], fill=(90, 90, 90),
+                  width=5)
+    # Red carpet rolling out from the train door to the bottom edge.
+    door_x = x + w * 0.52
+    carpet_top = train_y + train_h
+    draw.polygon([(door_x - 44, carpet_top),
+                  (door_x + 44, carpet_top),
+                  (door_x + 88, y + h - 2),
+                  (door_x - 88, y + h - 2)], fill=CARPET)
+    draw.line([(door_x - 44, carpet_top), (door_x - 88, y + h - 2)],
+              fill=GOLD, width=3)
+    draw.line([(door_x + 44, carpet_top), (door_x + 88, y + h - 2)],
+              fill=GOLD, width=3)
+    # Two small figures walking the carpet.
+    for fx, suit in ((door_x - 24, NAVY), (door_x + 20, (40, 40, 40))):
+        draw.ellipse([fx - 8, y + h - 58, fx + 8, y + h - 42],
+                     fill=(232, 190, 150))
+        draw.rectangle([fx - 10, y + h - 42, fx + 10, y + h - 4],
+                       fill=suit)
 
 
-def card(draw, x, y, w, h, tag, colour, headline, body):
-    """One secondary-story card; all text wrapped inside the card."""
-    draw.rectangle([x, y, x + w, y + h], outline=FAINT, width=1)
-    draw.line([x, y, x + w, y], fill=colour, width=4)
-    tx, ty = x + 14, y + 12
-    draw.text((tx, ty), tag, font=load(SANS_BOLD, 14), fill=colour)
-    ty += 22
-    head = load(SERIF_BOLD, 17)
-    for line in wrap_text(draw, headline, head, w - 28)[:2]:
-        draw.text((tx, ty), line, font=head, fill=INK)
-        ty += 21
-    ty += 3
-    body_f = load(SANS, 13)
-    for line in wrap_text(draw, body, body_f, w - 28)[:3]:
-        draw.text((tx, ty), line, font=body_f, fill=(54, 58, 66))
-        ty += 16
+def draw_story(draw, x, y, w, kicker, headline, deck, accent):
+    """One story cell: coloured kicker, bold headline, short deck."""
+    draw.rectangle([x, y, x + w, y + 4], fill=accent)
+    y += 9
+    y = text_block(draw, x, y, kicker, font(SANS_BOLD, 14), accent, w, 18)
+    y = text_block(draw, x, y + 2, headline, font(SERIF_BOLD, 19), INK, w, 23)
+    y = text_block(draw, x, y + 2, deck, font(SANS, 15), (58, 58, 58), w, 19)
+    return y
 
 
-def main():
-    page = Image.new("RGB", (PAGE_W, PAGE_H), PAPER)
-    d = ImageDraw.Draw(page)
+def build():
+    img = Image.new("RGB", (WIDTH, HEIGHT), PAPER)
+    d = ImageDraw.Draw(img)
 
-    d.rectangle([FRAME, FRAME, PAGE_W - FRAME - 1, PAGE_H - FRAME - 1],
-                outline=INK, width=2)
-
-    # ---- Masthead --------------------------------------------------
-    centred(d, 24, "THE WORLD", load(SERIF_BOLD, 66))
-    centred(d, 102, "THURSDAY, 3 DECEMBER 2026", load(SANS_BOLD, 20))
-    centred(d, 130, "THE DAY'S WORLD NEWS  —  IN ONE PICTURE",
-            load(SANS, 14), fill=GREY)
-    d.line([EDGE, 154, PAGE_W - EDGE, 154], fill=INK, width=2)
-    d.line([EDGE, 158, PAGE_W - EDGE, 158], fill=INK, width=1)
-
-    # ---- Lead story ------------------------------------------------
-    lead_y = 172
-    page.paste(lead_art(), (EDGE, lead_y))
-    caption = ("Kim's green armoured train pulls into Beijing, where "
-               "Xi Jinping greeted him at the Great Hall of the People.")
-    block(d, EDGE, lead_y + 352 + 8, caption, load(SANS, 12),
-          500, fill=GREY, gap=16)
-
-    rx = 562
-    rw = PAGE_W - EDGE - rx
-    y = lead_y + 2
-    d.text((rx, y), "BEIJING, CHINA", font=load(SANS_BOLD, 15),
-           fill=RED)
-    y += 28
-    head = load(SERIF_BOLD, 40)
-    for line in ["KIM'S RED", "CARPET IN", "BEIJING"]:
-        d.text((rx, y), line, font=head, fill=INK)
-        y += 48
+    # ---- Masthead -----------------------------------------------------
+    y = 20
+    y = centred(d, WIDTH // 2, y, "THE WORLD", font(SERIF_BOLD, 76), INK)
+    rule(d, MARGIN, y + 10, WIDTH - MARGIN, 4)
+    y += 18
+    y = centred(d, WIDTH // 2, y, "Thursday, 3 December 2026",
+                font(SERIF, 22), INK)
     y += 6
-    y = block(d, rx, y, "First North Korean state visit to China since "
-              "1982, as Xi pledges 'unwavering support'",
-              load(SERIF_BOLD, 19), rw, fill=NAVY, gap=24)
-    y += 6
-    y = block(d, rx, y, "Kim Jong Un rolled into Beijing aboard his "
-              "armoured train for the first state visit to China by a "
-              "North Korean leader since 1982. Xi Jinping greeted him "
-              "with full honours at the Great Hall of the People — "
-              "weeks after Kim snubbed Donald Trump's offer of talks.",
-              load(SANS, 15), rw, gap=20)
-    y += 8
-    d.line([rx, y, PAGE_W - EDGE, y], fill=FAINT, width=1)
-    y += 8
-    block(d, rx, y, "Kim was due to head home on Thursday, after "
-          "talks, a banquet and tea at Zhongnanhai. Sources: CNN, "
-          "WSJ, The Times, Xinhua.", load(SANS, 13), rw, fill=GREY,
-          gap=17)
+    rule(d, MARGIN, y, WIDTH - MARGIN, 2)
 
-    # ---- The rest of the day ---------------------------------------
-    sec_y = 596
-    d.line([EDGE, sec_y, 384, sec_y], fill=INK, width=1)
-    d.line([640, sec_y, PAGE_W - EDGE, sec_y], fill=INK, width=1)
-    centred(d, sec_y - 11, "THE REST OF THE DAY", load(SANS_BOLD, 16))
+    # ---- Lead headline ------------------------------------------------
+    y += 10
+    y = centred(d, WIDTH // 2, y, "KIM IN BEIJING",
+                font(SERIF_BOLD, 40), DARK_RED)
+    y = centred(d, WIDTH // 2, y + 2,
+                "Kim Jong Un's red-carpet state visit",
+                font(SERIF, 24), INK)
+    y += 8
 
-    stories = [
-        ("KYIV", RED,
-         "Russian strikes hit Kyiv; German embassy damaged",
-         "At least 25 were killed across Ukraine as drones "
-         "struck the capital; Moscow again told Western "
-         "diplomats to leave."),
-        ("OMAHA", NAVY_SOFT,
-         "World mourns Buffett, the Oracle, dead at 96",
-         "Tributes led by Obama and Clinton for the investor who "
-         "built Berkshire Hathaway from $20m into a $1.2tn giant."),
-        ("LEBANON", RED,
-         "UN: Israel may have committed war crimes in Lebanon",
-         "Investigators found \u201creasonable grounds\u201d over the "
-         "war since March; Hezbollah\u2019s attacks were cited too."),
-        ("NEW DELHI", NAVY_SOFT,
-         "Rajya Sabha votes today on redrawing India\u2019s map",
-         "After the Lok Sabha passed delimitation 363\u2013166, seats "
-         "rise to 850 and a third are reserved for women."),
-        ("MANDALAY", (150, 110, 20),
-         "School bus plunges into ravine; 24 dead",
-         "The bus was returning from a Buddhist ceremony near "
-         "Mandalay; 10 students and three teachers were killed."),
-        ("MAURITANIA", NAVY_SOFT,
-         "224 migrants die as boat capsizes off Mauritania",
-         "The Senegal boat bound for Spain ran aground off "
-         "Nouadhibou; 171 of the 395 aboard survived."),
+    # ---- Lead picture -------------------------------------------------
+    scene_h = 280
+    draw_lead_scene(d, MARGIN, y, CONTENT, scene_h)
+    y += scene_h + 8
+    y = centred(d, WIDTH // 2, y,
+                "The green armoured train arrives in Beijing as China "
+                "honours Kim Jong Un at the Great Hall.",
+                font(SANS, 16), GREY)
+    y += 8
+    rule(d, MARGIN, y, WIDTH - MARGIN, 2)
+    y += 10
+
+    # ---- Other stories, two columns -----------------------------------
+    col_w = (CONTENT - 36) // 2
+    left_x = MARGIN
+    right_x = MARGIN + col_w + 36
+
+    stories_left = [
+        ("UKRAINE  •  KYIV", "Russian strikes hit Kyiv; German embassy damaged",
+         "Missiles and drones strike the capital overnight; Berlin says its "
+         "embassy building was hit.", RED),
+        ("UNITED STATES", "Warren Buffett dead at 96",
+         "The Berkshire Hathaway investor, the world's most watched "
+         "stock-picker, dies aged 96.", NAVY),
+        ("LEBANON", "UN finds war crimes in Lebanon",
+         "United Nations investigators report war crimes in the Lebanon "
+         "conflict.", DARK_RED),
     ]
-    cw, ch, gap = 304, 128, 22
-    for i, (tag, colour, headline, body) in enumerate(stories):
-        cx = EDGE + (i % 3) * (cw + gap)
-        cy = 620 + (i // 3) * (ch + 10)
-        card(d, cx, cy, cw, ch, tag, colour, headline, body)
+    stories_right = [
+        ("INDIA", "Rajya Sabha votes on redrawing India's map",
+         "India's upper house votes on a plan to redraw the country's "
+         "internal map.", NAVY),
+        ("MYANMAR", "Mandalay school-bus crash kills 24",
+         "A school bus crashes in Mandalay; 24 people are dead.", DARK_RED),
+        ("MAURITANIA", "Boat capsizes off Mauritania; 224 dead",
+         "A migrant boat capsizes off the Mauritanian coast with 224 "
+         "people dead.", RED),
+    ]
 
-    # ---- Ticker -----------------------------------------------------
-    ty = 900
-    d.rectangle([EDGE, ty, PAGE_W - EDGE, ty + 64], fill=NAVY)
-    d.text((EDGE + 18, ty + 8), "ALSO TODAY",
-           font=load(SANS_BOLD, 14), fill=GOLD)
-    tick = load(SANS, 14)
-    d.text((EDGE + 18, ty + 28),
-           "Oxford names \u2018slopaganda\u2019 Word of the Year  "
-           "\u2022  Pantone picks \u2018Aqua Splash\u2019 for 2027",
-           font=tick, fill=WHITE)
-    d.text((EDGE + 18, ty + 46),
-           "November first month 2\u00b0C above pre-industrial levels  "
-           "\u2022  Trump seeks $1.5tn military budget",
-           font=tick, fill=(202, 212, 226))
+    ly = y
+    for kicker, head, deck, accent in stories_left:
+        ly = draw_story(d, left_x, ly, col_w, kicker, head, deck, accent)
+        ly += 10
+    ry = y
+    for kicker, head, deck, accent in stories_right:
+        ry = draw_story(d, right_x, ry, col_w, kicker, head, deck, accent)
+        ry += 10
 
-    # ---- Credit line -------------------------------------------------
-    centred(d, 976, "Sources: CNN, WSJ, The Times, BBC, AP, Reuters "
-            "and the 3 December wires.", load(SANS, 12), fill=GREY)
+    # ---- Ticker --------------------------------------------------------
+    ticker_y = HEIGHT - 96
+    d.rectangle([0, ticker_y, WIDTH, HEIGHT], fill=NAVY)
+    d.rectangle([0, ticker_y, WIDTH, ticker_y + 3], fill=GOLD)
+    centred(d, WIDTH // 2, ticker_y + 14, "THE DAY IN BRIEF",
+            font(SANS_BOLD, 15), GOLD)
+    ticker = ("Oxford Word of the Year: \u201cslopaganda\u201d   •   "
+              "Pantone Colour of 2027: \u201cAqua Splash\u201d")
+    centred(d, WIDTH // 2, ticker_y + 38, ticker, font(SANS, 17),
+            (235, 235, 235))
+    ticker2 = ("November 2\u00b0C above pre-industrial levels   •   "
+               "Trump asks for a $1.5tn military budget")
+    centred(d, WIDTH // 2, ticker_y + 64, ticker2, font(SANS, 17),
+            (235, 235, 235))
 
-    page.save("entry.png", format="PNG", optimize=True)
-    print("wrote entry.png", page.size)
+    return img
 
 
 if __name__ == "__main__":
-    main()
+    image = build()
+    image.save("entry.png", format="PNG")
+    print("wrote entry.png", image.size)
